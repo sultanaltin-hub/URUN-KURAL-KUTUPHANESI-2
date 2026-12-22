@@ -91,7 +91,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 ])
 
 # ---------------------------------------------------------
-# SEKME 1: KURAL SORGULA
+# SEKME 1: KURAL SORGULA + KOD RÖNTGENİ
 # ---------------------------------------------------------
 with tab1:
     col1, col2 = st.columns([3, 1])
@@ -119,6 +119,9 @@ with tab1:
                 m1, m2 = st.columns(2)
                 m1.metric("Girilen Kod", parsed["ham_kod"])
                 m2.metric("Çözümlenen DN", f"DN {parsed['dn_deger']}" if parsed.get("dn_deger") is not None else "Belirtilmedi")
+                with st.expander("🩻 Kod Röntgeni (Blok Bazlı Çözümleme)", expanded=True):
+                    st.dataframe(pd.DataFrame(parsed["parcalar"]), use_container_width=True, hide_index=True)
+                    st.caption(f"Kod Uzunluğu: {parsed['uzunluk']} karakter | Ana Grup: `{parsed['urun_grubu']}`")
                 sonuclar = eslesen_kurallari_bul(girdi)
 
         if sonuclar is not None:
