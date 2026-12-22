@@ -1,11 +1,73 @@
+import base64
 import fnmatch
+import json
 import re
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
 from code_parser import parse_dikkan_code
 
+try:
+    import streamlit as st
+except ImportError:
+    st = None
+
 EXCEL_YOLU = Path(__file__).resolve().parent.parent / "data" / "Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx"
+
+
+def _github_ayarlarini_al() -> tuple[str | None, str | None, str | None]:
+    """Streamlit Secrets içinde tanımlı GitHub ayarlarını okur."""
+    if st is None:
+        return None, None, None
+    try:
+        token = st.secrets.get("GITHUB_TOKEN")
+        repo = st.secrets.get("GITHUB_REPO")
+        file_path = st.secrets.get("GITHUB_FILE_PATH", "data/Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx")
+        return token, repo, file_path
+    except Exception:
+        return None, None, None
+
+
+def _githuba_excel_gonder(commit_mesaji: str) -> tuple[bool, str]:
+    """Yerel Excel dosyasının güncel halini GitHub reposuna commit/push eder."""
+    token, repo, file_path = _github_ayarlarini_al()
+    if not (token and repo and file_path):
+        return False, "Yerel Excel kaydedildi (GitHub Secrets tanımlı olmadığı için sadece bu bilgisayarda/oturumda güncel)."
+
+    api_url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Dikkan-Kural-Kutuphanesi",
+    }
+
+    try:
+        # 1. Mevcut dosyanın SHA bilgisini al
+        req_get = urllib.request.Request(api_url, headers=headers, method="GET")
+        with urllib.request.urlopen(req_get, timeout=15) as resp:
+            mevcut = json.loads(resp.read().decode("utf-8"))
+            sha = mevcut.get("sha")
+
+        # 2. Güncel Excel'i base64'e çevirip GitHub'a PUT isteğiyle gönder
+        icerik_bytes = EXCEL_YOLU.read_bytes()
+        icerik_b64 = base64.b64encode(icerik_bytes).decode("utf-8")
+        payload = json.dumps({
+            "message": commit_mesaji,
+            "content": icerik_b64,
+            "sha": sha,
+        }).encode("utf-8")
+
+        req_put = urllib.request.Request(api_url, data=payload, headers={**headers, "Content-Type": "application/json"}, method="PUT")
+        with urllib.request.urlopen(req_put, timeout=20) as resp:
+            if resp.status in (200, 201):
+                return True, "GitHub reposundaki asıl Excel dosyasına da kalıcı olarak kaydedildi!"
+            return False, f"GitHub yanıt kodu: {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"GitHub'a yazılırken HTTP hatası ({e.code}): Token yetkisini veya repo adını kontrol edin."
+    except Exception as e:
+        return False, f"GitHub senkronizasyon hatası: {e}"
 
 
 def tum_kurallari_yukle() -> pd.DataFrame:
@@ -71,27 +133,32 @@ def _excel_yaz(df: pd.DataFrame) -> tuple[bool, str]:
 
 
 def yeni_kural_ekle(yeni_satir: dict, kullanici: str = "") -> tuple[bool, str]:
-    """Yeni bir kuralı Excel'e ekler ve geçmişe kaydeder."""
+    """Yeni bir kuralı Excel'e ekler, geçmişe kaydeder ve GitHub'a senkronize eder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         satir_verisi = {col: yeni_satir.get(col, "") for col in df.columns}
         yeni_df = pd.concat([df, pd.DataFrame([satir_verisi])], ignore_index=True)
         ok, msg = _excel_yaz(yeni_df)
-        if ok:
-            _gecmise_kaydet(
-                "Ekleme",
-                str(satir_verisi.get("Karar No", "")),
-                kullanici,
-                f"Yeni kural eklendi: {satir_verisi.get('Konu', '')}",
-            )
-            return True, f"'{satir_verisi.get('Karar No', '')}' başarıyla Excel'e eklendi!"
-        return False, msg
+        if not ok:
+            return False, msg
+
+        karar_no = str(satir_verisi.get("Karar No", ""))
+        _gecmise_kaydet(
+            "Ekleme",
+            karar_no,
+            kullanici,
+            f"Yeni kural eklendi: {satir_verisi.get('Konu', '')}",
+        )
+        gh_ok, gh_msg = _githuba_excel_gonder(f"Kural eklendi: {karar_no} ({kullanici or 'Streamlit UI'})")
+        if gh_ok:
+            return True, f"'{karar_no}' eklendi ve {gh_msg}"
+        return True, f"'{karar_no}' Excel'e eklendi! ({gh_msg})"
     except Exception as e:
         return False, f"Kayıt sırasında hata oluştu: {e}"
 
 
 def kural_guncelle(karar_no: str, guncel_veriler: dict, kullanici: str = "") -> tuple[bool, str]:
-    """Mevcut bir kuralı günceller ve değişikliği geçmişe kaydeder."""
+    """Mevcut bir kuralı günceller, geçmişe kaydeder ve GitHub'a senkronize eder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         eslesen_indeksler = df.index[df["Karar No"].astype(str).str.strip() == karar_no.strip()].tolist()
@@ -106,11 +173,15 @@ def kural_guncelle(karar_no: str, guncel_veriler: dict, kullanici: str = "") -> 
                 df.at[idx, col] = val
 
         ok, msg = _excel_yaz(df)
-        if ok:
-            detay = f"Güncellenen alanlar: {', '.join(degisen_alanlar)}" if degisen_alanlar else "Değişiklik yapılmadı."
-            _gecmise_kaydet("Güncelleme", karar_no, kullanici, detay)
-            return True, f"'{karar_no}' başarıyla güncellendi!"
-        return False, msg
+        if not ok:
+            return False, msg
+
+        detay = f"Güncellenen alanlar: {', '.join(degisen_alanlar)}" if degisen_alanlar else "Değişiklik yapılmadı."
+        _gecmise_kaydet("Güncelleme", karar_no, kullanici, detay)
+        gh_ok, gh_msg = _githuba_excel_gonder(f"Kural guncellendi: {karar_no} ({kullanici or 'Streamlit UI'})")
+        if gh_ok:
+            return True, f"'{karar_no}' güncellendi ve {gh_msg}"
+        return True, f"'{karar_no}' Excel'de güncellendi! ({gh_msg})"
     except Exception as e:
         return False, f"Güncelleme sırasında hata oluştu: {e}"
 
@@ -246,74 +317,3 @@ def dogal_dil_ara(soru: str) -> list:
             str(satir["Kısa Uyarı Mesajı (Pop-up)"]),
             str(satir["İstisna Koşulu ve Aksiyonu"]),
         ]).lower()
-
-        puan = 0
-        for k in kelimeler:
-            if k in metin:
-                puan += 3 if k in str(satir["Konu"]).lower() or k in str(satir["Etkilenen Kod Filtresi"]).lower() else 1
-
-        if sorulan_dn is not None:
-            dn_min = int(satir["DN Min"]) if str(satir["DN Min"]).strip().isdigit() else None
-            dn_max = int(satir["DN Max"]) if str(satir["DN Max"]).strip().isdigit() else None
-            dn_uygun = True
-            if dn_min is not None and sorulan_dn < dn_min:
-                dn_uygun = False
-            if dn_max is not None and sorulan_dn > dn_max:
-                dn_uygun = False
-            puan += 2 if dn_uygun else -3
-
-        if puan > 0:
-            sonuc = _satirdan_sozluk(satir)
-            sonuc["puan"] = puan
-            sonuclar.append(sonuc)
-
-    sonuclar.sort(key=lambda x: x["puan"], reverse=True)
-    return sonuclar
-
-
-def mail_metninden_kural_cikar(mail_metni: str) -> dict:
-    metin = mail_metni.strip()
-    alt = metin.lower()
-
-    kodlar = re.findall(r"\bD[0-9A-Z%*]{4,25}\b", metin.upper())
-    filtre = ", ".join(dict.fromkeys(kodlar)) if kodlar else "D%"
-
-    dn_min, dn_max = "", ""
-    aralik = re.search(r"dn\s*(\d{2,4})\s*[-–]\s*(\d{2,4})", alt)
-    uzeri = re.search(r"dn\s*(\d{2,4})\s*(?:ve\s*)?(?:üzeri|ustu|üstü|\+)", alt)
-    tek = re.search(r"dn\s*(\d{2,4})", alt)
-    if aralik:
-        dn_min, dn_max = aralik.group(1), aralik.group(2)
-    elif uzeri:
-        dn_min = uzeri.group(1)
-    elif tek:
-        dn_min, dn_max = tek.group(1), tek.group(1)
-
-    if any(k in alt for k in ["kesinlikle", "yasak", "engel", "açılmayacak", "üretilmeyecek", "durdur"]):
-        oncelik = "Kesin Engel"
-    elif any(k in alt for k in ["bilgi", "not:", "hatırlatma", "bilginize"]):
-        oncelik = "Bilgi"
-    else:
-        oncelik = "Uyarı"
-
-    satirlar = [s.strip() for s in metin.splitlines() if s.strip()]
-    konu = satirlar[0][:100] if satirlar else "E-postadan aktarılan kural"
-    konu = re.sub(r"^(konu|subject)\s*:\s*", "", konu, flags=re.IGNORECASE)
-
-    istisna = ""
-    for s in satirlar:
-        if any(k in s.lower() for k in ["istisna", "hariç", "ancak", "sadece", "eğer"]):
-            istisna = s
-            break
-
-    uyari = " ".join(satirlar[1:]) if len(satirlar) > 1 else metin
-
-    return {
-        "filtre": filtre,
-        "dn_min": dn_min,
-        "dn_max": dn_max,
-        "oncelik": oncelik,
-        "konu": konu,
-        "uyari": uyari[:400],
-        "istisna": istisna,
-    }
