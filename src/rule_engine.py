@@ -1,7 +1,8 @@
 import fnmatch
 import re
-import pandas as pd
+from datetime import datetime
 from pathlib import Path
+import pandas as pd
 from code_parser import parse_dikkan_code
 
 EXCEL_YOLU = Path(__file__).resolve().parent.parent / "data" / "Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx"
@@ -19,6 +20,45 @@ def kurallari_yukle() -> pd.DataFrame:
     return df[df["Durum"] == "Aktif"]
 
 
+def gecmisi_yukle() -> pd.DataFrame:
+    """Varsa 'Gecmis' (Audit Log) sayfasını getirir."""
+    try:
+        df = pd.read_excel(EXCEL_YOLU, sheet_name="Gecmis")
+        return df.fillna("")
+    except Exception:
+        return pd.DataFrame(columns=["Tarih / Saat", "İşlem", "Karar No", "Kullanıcı", "Detay"])
+
+
+def _gecmise_kaydet(islem: str, karar_no: str, kullanici: str, detay: str):
+    """Yapılan ekleme/güncelleme işlemlerini 'Gecmis' sayfasına kaydeder."""
+    try:
+        df_gecmis = gecmisi_yukle()
+        yeni_kayit = pd.DataFrame([{
+            "Tarih / Saat": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "İşlem": islem,
+            "Karar No": karar_no,
+            "Kullanıcı": kullanici.strip() if kullanici.strip() else "Belirtilmedi",
+            "Detay": detay,
+        }])
+        guncel = pd.concat([yeni_kayit, df_gecmis], ignore_index=True)
+        with pd.ExcelWriter(EXCEL_YOLU, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+            guncel.to_excel(writer, sheet_name="Gecmis", index=False)
+    except Exception:
+        pass
+
+
+def siradaki_karar_no() -> str:
+    """Mevcut yıl için bir sonraki otomatik Karar No'yu üretir (Örn: KRR-2026-016)."""
+    yil = datetime.now().year
+    df = tum_kurallari_yukle()
+    en_buyuk = 0
+    for kn in df["Karar No"].astype(str):
+        m = re.search(rf"KRR-{yil}-(\d+)", kn.upper())
+        if m:
+            en_buyuk = max(en_buyuk, int(m.group(1)))
+    return f"KRR-{yil}-{en_buyuk + 1:03d}"
+
+
 def _excel_yaz(df: pd.DataFrame) -> tuple[bool, str]:
     try:
         with pd.ExcelWriter(EXCEL_YOLU, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
@@ -30,22 +70,28 @@ def _excel_yaz(df: pd.DataFrame) -> tuple[bool, str]:
         return False, f"Kayıt sırasında hata oluştu: {e}"
 
 
-def yeni_kural_ekle(yeni_satir: dict) -> tuple[bool, str]:
-    """Yeni bir kuralı Excel dosyasının sonuna ekler ve kaydeder."""
+def yeni_kural_ekle(yeni_satir: dict, kullanici: str = "") -> tuple[bool, str]:
+    """Yeni bir kuralı Excel'e ekler ve geçmişe kaydeder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         satir_verisi = {col: yeni_satir.get(col, "") for col in df.columns}
         yeni_df = pd.concat([df, pd.DataFrame([satir_verisi])], ignore_index=True)
         ok, msg = _excel_yaz(yeni_df)
         if ok:
+            _gecmise_kaydet(
+                "Ekleme",
+                str(satir_verisi.get("Karar No", "")),
+                kullanici,
+                f"Yeni kural eklendi: {satir_verisi.get('Konu', '')}",
+            )
             return True, f"'{satir_verisi.get('Karar No', '')}' başarıyla Excel'e eklendi!"
         return False, msg
     except Exception as e:
         return False, f"Kayıt sırasında hata oluştu: {e}"
 
 
-def kural_guncelle(karar_no: str, guncel_veriler: dict) -> tuple[bool, str]:
-    """Mevcut bir kuralı Karar No üzerinden bulup günceller."""
+def kural_guncelle(karar_no: str, guncel_veriler: dict, kullanici: str = "") -> tuple[bool, str]:
+    """Mevcut bir kuralı günceller ve değişikliği geçmişe kaydeder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         eslesen_indeksler = df.index[df["Karar No"].astype(str).str.strip() == karar_no.strip()].tolist()
@@ -53,12 +99,16 @@ def kural_guncelle(karar_no: str, guncel_veriler: dict) -> tuple[bool, str]:
             return False, f"'{karar_no}' numaralı kural Excel'de bulunamadı."
 
         idx = eslesen_indeksler[0]
+        degisen_alanlar = []
         for col, val in guncel_veriler.items():
-            if col in df.columns:
+            if col in df.columns and str(df.at[idx, col]) != str(val):
+                degisen_alanlar.append(col)
                 df.at[idx, col] = val
 
         ok, msg = _excel_yaz(df)
         if ok:
+            detay = f"Güncellenen alanlar: {', '.join(degisen_alanlar)}" if degisen_alanlar else "Değişiklik yapılmadı."
+            _gecmise_kaydet("Güncelleme", karar_no, kullanici, detay)
             return True, f"'{karar_no}' başarıyla güncellendi!"
         return False, msg
     except Exception as e:
@@ -142,10 +192,43 @@ def filtreyle_kurallari_bul(filtre_sorgusu: str) -> list:
     return eslesenler
 
 
+def toplu_kod_kontrol(kod_listesi: list[str]) -> pd.DataFrame:
+    """Birden fazla mamul kodunu tek seferde tarayıp özet rapor DataFrame'i üretir."""
+    satirlar = []
+    for ham in kod_listesi:
+        kod = str(ham).strip().upper()
+        if not kod or kod == "NAN":
+            continue
+
+        if ("%" in kod) or ("*" in kod):
+            eslesenler = filtreyle_kurallari_bul(kod)
+        else:
+            eslesenler = eslesen_kurallari_bul(kod)
+
+        engeller = [s["karar_no"] for s in eslesenler if "engel" in str(s["oncelik"]).lower() or "kritik" in str(s["oncelik"]).lower()]
+        uyarilar = [s["karar_no"] for s in eslesenler if "uyarı" in str(s["oncelik"]).lower() or "uyari" in str(s["oncelik"]).lower()]
+
+        if engeller:
+            durum = "⛔ Kesin Engel"
+        elif uyarilar:
+            durum = "⚠️ Uyarı Var"
+        elif eslesenler:
+            durum = "ℹ️ Bilgi Notu"
+        else:
+            durum = "✅ Temiz"
+
+        satirlar.append({
+            "Mamul Kodu / Filtre": kod,
+            "Kontrol Durumu": durum,
+            "Toplam Kural": len(eslesenler),
+            "Karar Numaraları": ", ".join(str(s["karar_no"]) for s in eslesenler),
+            "Özet Uyarılar": " | ".join(f"[{s['karar_no']}] {s['konu']}" for s in eslesenler),
+        })
+    return pd.DataFrame(satirlar)
+
+
 def dogal_dil_ara(soru: str) -> list:
-    """Kullanıcının günlük dille sorduğu soruyu (örn: 'DN100 buhar vana yay') puanlayarak en ilgili kuralları getirir."""
     temiz = soru.lower()
-    # Sık geçen dolgu kelimelerini çıkar
     durak = {"var", "mı", "mi", "mu", "mü", "nedir", "nasıl", "için", "ile", "ve", "bir", "olan", "ilgili", "kural", "kurallar", "dikkat", "edilecek", "şey", "bana", "söyle", "göster", "hakkında"}
     kelimeler = [k for k in re.findall(r"[a-zçğıöşü0-9%]+", temiz) if len(k) > 1 and k not in durak]
 
@@ -177,10 +260,7 @@ def dogal_dil_ara(soru: str) -> list:
                 dn_uygun = False
             if dn_max is not None and sorulan_dn > dn_max:
                 dn_uygun = False
-            if dn_uygun:
-                puan += 2
-            else:
-                puan -= 3
+            puan += 2 if dn_uygun else -3
 
         if puan > 0:
             sonuc = _satirdan_sozluk(satir)
@@ -192,15 +272,12 @@ def dogal_dil_ara(soru: str) -> list:
 
 
 def mail_metninden_kural_cikar(mail_metni: str) -> dict:
-    """Yapıştırılan e-posta metninden filtre kodu, DN aralığı, öncelik, konu ve uyarı taslağını otomatik çıkarır."""
     metin = mail_metni.strip()
     alt = metin.lower()
 
-    # 1. Kod / % filtresi yakalama (D0010%, D0010147..., 24+1 hane)
     kodlar = re.findall(r"\bD[0-9A-Z%*]{4,25}\b", metin.upper())
     filtre = ", ".join(dict.fromkeys(kodlar)) if kodlar else "D%"
 
-    # 2. DN aralığı yakalama
     dn_min, dn_max = "", ""
     aralik = re.search(r"dn\s*(\d{2,4})\s*[-–]\s*(\d{2,4})", alt)
     uzeri = re.search(r"dn\s*(\d{2,4})\s*(?:ve\s*)?(?:üzeri|ustu|üstü|\+)", alt)
@@ -212,7 +289,6 @@ def mail_metninden_kural_cikar(mail_metni: str) -> dict:
     elif tek:
         dn_min, dn_max = tek.group(1), tek.group(1)
 
-    # 3. Öncelik tahmini
     if any(k in alt for k in ["kesinlikle", "yasak", "engel", "açılmayacak", "üretilmeyecek", "durdur"]):
         oncelik = "Kesin Engel"
     elif any(k in alt for k in ["bilgi", "not:", "hatırlatma", "bilginize"]):
@@ -220,7 +296,6 @@ def mail_metninden_kural_cikar(mail_metni: str) -> dict:
     else:
         oncelik = "Uyarı"
 
-    # 4. Konu ve uyarı/istisna taslağı
     satirlar = [s.strip() for s in metin.splitlines() if s.strip()]
     konu = satirlar[0][:100] if satirlar else "E-postadan aktarılan kural"
     konu = re.sub(r"^(konu|subject)\s*:\s*", "", konu, flags=re.IGNORECASE)
