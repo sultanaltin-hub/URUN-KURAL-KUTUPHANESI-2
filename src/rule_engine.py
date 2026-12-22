@@ -7,9 +7,34 @@ from code_parser import parse_dikkan_code
 EXCEL_YOLU = Path(__file__).resolve().parent.parent / "data" / "Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx"
 
 
-def kurallari_yukle() -> pd.DataFrame:
+def tum_kurallari_yukle() -> pd.DataFrame:
+    """Aktif/Pasif ayırt etmeden tüm Excel tablosunu getirir."""
     df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
-    return df[df["Durum"] == "Aktif"].fillna("")
+    return df.fillna("")
+
+
+def kurallari_yukle() -> pd.DataFrame:
+    """Sadece 'Aktif' durumdaki kuralları getirir."""
+    df = tum_kurallari_yukle()
+    return df[df["Durum"] == "Aktif"]
+
+
+def yeni_kural_ekle(yeni_satir: dict) -> tuple[bool, str]:
+    """Yeni bir kuralı Excel dosyasının sonuna ekler ve kaydeder."""
+    try:
+        df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
+        # Sadece Excel'de var olan sütunlara göre eşleştir (hata riskini sıfırlar)
+        satir_verisi = {col: yeni_satir.get(col, "") for col in df.columns}
+        yeni_df = pd.concat([df, pd.DataFrame([satir_verisi])], ignore_index=True)
+
+        with pd.ExcelWriter(EXCEL_YOLU, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+            yeni_df.to_excel(writer, sheet_name="Kural_Kutuphanesi", index=False)
+
+        return True, f"'{satir_verisi.get('Karar No', '')}' başarıyla Excel'e kaydedildi!"
+    except PermissionError:
+        return False, "Excel dosyası şu an bilgisayarınızda açık! Lütfen Excel'i kapatıp tekrar deneyin."
+    except Exception as e:
+        return False, f"Kayıt sırasında hata oluştu: {e}"
 
 
 def _satirdan_sozluk(satir) -> dict:
@@ -57,26 +82,17 @@ def eslesen_kurallari_bul(mamul_kodu: str) -> list:
 
 
 def _joker_eslesiyor_mu(kullanici_filtresi: str, kural_filtresi: str) -> bool:
-    """
-    Örn: kullanıcı 'D0010%0100%' yazdığında, kuraldaki 'D0010%' veya 'D%'
-    gibi jokerli filtrelerle kesişip kesişmediğini kontrol eder.
-    """
     u = kullanici_filtresi.strip().upper().replace("%", "*")
     k = kural_filtresi.strip().upper().replace("%", "*")
 
-    # 1. Doğrudan fnmatch kontrolü
     if fnmatch.fnmatch(u, k) or fnmatch.fnmatch(k, u):
         return True
 
-    # 2. Başlangıç (prefix) kesişimi: sabit ön ekler birbiriyle uyumlu mu?
     u_prefix = u.split("*")[0]
     k_prefix = k.split("*")[0]
     if not (u_prefix.startswith(k_prefix) or k_prefix.startswith(u_prefix)):
         return False
 
-    # 3. Kuraldaki diğer sabit parçaların (varsa) kullanıcı filtresinde geçip geçmediği
-    u_parcalar = [p for p in u.split("*") if p]
-    k_parcalar = [p for p in k.split("*") if p]
     return True
 
 
@@ -86,7 +102,6 @@ def filtreyle_kurallari_bul(filtre_sorgusu: str) -> list:
     df = kurallari_yukle()
     eslesenler = []
 
-    # Sorgunun içinden olası DN değeri yakalama (örn: %0100% -> 100)
     dn_adaylari = [int(m) for m in re.findall(r"(?<!\d)0*(\d{2,4})(?!\d)", sorgu.replace("%", " ").replace("*", " "))]
     dn_tahmin = dn_adaylari[-1] if dn_adaylari else None
 
@@ -97,7 +112,6 @@ def filtreyle_kurallari_bul(filtre_sorgusu: str) -> list:
         if not any(_joker_eslesiyor_mu(sorgu, f) for f in filtreler):
             continue
 
-        # Eğer sorgudan net bir DN yakalandıysa DN aralığını da filtrele
         if dn_tahmin is not None:
             dn_min = int(satir["DN Min"]) if str(satir["DN Min"]).strip().isdigit() else None
             dn_max = int(satir["DN Max"]) if str(satir["DN Max"]).strip().isdigit() else None
