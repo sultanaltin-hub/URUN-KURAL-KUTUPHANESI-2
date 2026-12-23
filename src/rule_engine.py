@@ -16,9 +16,19 @@ except ImportError:
 
 EXCEL_YOLU = Path(__file__).resolve().parent.parent / "data" / "Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx"
 
+VARSAYILAN_SOZLUK = [
+    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0010", "Açıklama": "Buhar Vanası (Genel Seri)", "Not": "Ana ürün ailesini tanımlar"},
+    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0020", "Açıklama": "Küresel Vana", "Not": "Bronz / Çelik küresel seri"},
+    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0030", "Açıklama": "Sürgülü (Gate) Vana", "Not": "API 600 / EN 1171"},
+    {"Pozisyon": "6 - 8", "Blok Adı": "Tasarım / Alt Seri", "Kod Değeri": "147", "Açıklama": "Gövde / Tip Alt Kodu", "Not": "Teknik resme göre belirlenir"},
+    {"Pozisyon": "9 - 13", "Blok Adı": "Malzeme / Trim", "Kod Değeri": "XTPPP", "Açıklama": "Malzeme & Sızdırmazlık Kombinasyonu", "Not": "AISI, PTFE, Bronz vb."},
+    {"Pozisyon": "14 - 16", "Blok Adı": "Bağlantı / Basınç", "Kod Değeri": "184", "Açıklama": "Flanş / PN / Class Bilgisi", "Not": "Bağlantı standardı"},
+    {"Pozisyon": "17 - 20", "Blok Adı": "Nominal Çap (DN)", "Kod Değeri": "0100", "Açıklama": "DN 100", "Not": "4 hane olarak sıfırla doldurulur"},
+    {"Pozisyon": "21 - 25", "Blok Adı": "Özel Varyasyon", "Kod Değeri": "0000", "Açıklama": "Standart Üretim", "Not": "Aktüatör/özel talep varsa değişir"},
+]
+
 
 def _github_ayarlarini_al() -> tuple[str | None, str | None, str | None]:
-    """Streamlit Secrets içinde tanımlı GitHub ayarlarını okur."""
     if st is None:
         return None, None, None
     try:
@@ -31,10 +41,9 @@ def _github_ayarlarini_al() -> tuple[str | None, str | None, str | None]:
 
 
 def _githuba_excel_gonder(commit_mesaji: str) -> tuple[bool, str]:
-    """Yerel Excel dosyasının güncel halini GitHub reposuna commit/push eder."""
     token, repo, file_path = _github_ayarlarini_al()
     if not (token and repo and file_path):
-        return False, "Yerel Excel kaydedildi (GitHub Secrets tanımlı olmadığı için sadece bu bilgisayarda/oturumda güncel)."
+        return False, "Yerel Excel kaydedildi (GitHub Secrets tanımlı olmadığı için sadece yerel/oturum bazlı güncel)."
 
     api_url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
     headers = {
@@ -44,13 +53,11 @@ def _githuba_excel_gonder(commit_mesaji: str) -> tuple[bool, str]:
     }
 
     try:
-        # 1. Mevcut dosyanın SHA bilgisini al
         req_get = urllib.request.Request(api_url, headers=headers, method="GET")
         with urllib.request.urlopen(req_get, timeout=15) as resp:
             mevcut = json.loads(resp.read().decode("utf-8"))
             sha = mevcut.get("sha")
 
-        # 2. Güncel Excel'i base64'e çevirip GitHub'a PUT isteğiyle gönder
         icerik_bytes = EXCEL_YOLU.read_bytes()
         icerik_b64 = base64.b64encode(icerik_bytes).decode("utf-8")
         payload = json.dumps({
@@ -70,20 +77,50 @@ def _githuba_excel_gonder(commit_mesaji: str) -> tuple[bool, str]:
         return False, f"GitHub senkronizasyon hatası: {e}"
 
 
+def kod_sozlugu_yukle() -> pd.DataFrame:
+    """Excel'deki 'Kod_Sozlugu' sayfasını yükler; yoksa varsayılan sözlüğü döndürür."""
+    try:
+        df = pd.read_excel(EXCEL_YOLU, sheet_name="Kod_Sozlugu")
+        return df.fillna("")
+    except Exception:
+        return pd.DataFrame(VARSAYILAN_SOZLUK)
+
+
+def kod_sozlugu_ekle(yeni_kayit: dict, kullanici: str = "") -> tuple[bool, str]:
+    """'Kod_Sozlugu' sayfasına yeni kod kuralı ekler, geçmişe işler ve GitHub'a gönderir."""
+    try:
+        df = kod_sozlugu_yukle()
+        yeni_df = pd.concat([df, pd.DataFrame([yeni_kayit])], ignore_index=True)
+        with pd.ExcelWriter(EXCEL_YOLU, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+            yeni_df.to_excel(writer, sheet_name="Kod_Sozlugu", index=False)
+
+        _gecmise_kaydet(
+            "Sözlük Ekleme",
+            str(yeni_kayit.get("Kod Değeri", "")),
+            kullanici,
+            f"{yeni_kayit.get('Blok Adı', '')}: {yeni_kayit.get('Açıklama', '')}",
+        )
+        gh_ok, gh_msg = _githuba_excel_gonder(f"Kod sozlugu guncellendi: {yeni_kayit.get('Kod Değeri', '')}")
+        if gh_ok:
+            return True, f"Yeni kod kuralı Excel'e eklendi ve {gh_msg}"
+        return True, f"Yeni kod kuralı Excel'e eklendi! ({gh_msg})"
+    except PermissionError:
+        return False, "Excel dosyası şu an bilgisayarınızda açık! Lütfen kapatıp tekrar deneyin."
+    except Exception as e:
+        return False, f"Sözlük kaydı sırasında hata: {e}"
+
+
 def tum_kurallari_yukle() -> pd.DataFrame:
-    """Aktif/Pasif ayırt etmeden tüm Excel tablosunu getirir."""
     df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
     return df.fillna("")
 
 
 def kurallari_yukle() -> pd.DataFrame:
-    """Sadece 'Aktif' durumdaki kuralları getirir."""
     df = tum_kurallari_yukle()
     return df[df["Durum"] == "Aktif"]
 
 
 def gecmisi_yukle() -> pd.DataFrame:
-    """Varsa 'Gecmis' (Audit Log) sayfasını getirir."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Gecmis")
         return df.fillna("")
@@ -92,7 +129,6 @@ def gecmisi_yukle() -> pd.DataFrame:
 
 
 def _gecmise_kaydet(islem: str, karar_no: str, kullanici: str, detay: str):
-    """Yapılan ekleme/güncelleme işlemlerini 'Gecmis' sayfasına kaydeder."""
     try:
         df_gecmis = gecmisi_yukle()
         yeni_kayit = pd.DataFrame([{
@@ -110,7 +146,6 @@ def _gecmise_kaydet(islem: str, karar_no: str, kullanici: str, detay: str):
 
 
 def siradaki_karar_no() -> str:
-    """Mevcut yıl için bir sonraki otomatik Karar No'yu üretir (Örn: KRR-2026-016)."""
     yil = datetime.now().year
     df = tum_kurallari_yukle()
     en_buyuk = 0
@@ -133,7 +168,6 @@ def _excel_yaz(df: pd.DataFrame) -> tuple[bool, str]:
 
 
 def yeni_kural_ekle(yeni_satir: dict, kullanici: str = "") -> tuple[bool, str]:
-    """Yeni bir kuralı Excel'e ekler, geçmişe kaydeder ve GitHub'a senkronize eder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         satir_verisi = {col: yeni_satir.get(col, "") for col in df.columns}
@@ -143,12 +177,7 @@ def yeni_kural_ekle(yeni_satir: dict, kullanici: str = "") -> tuple[bool, str]:
             return False, msg
 
         karar_no = str(satir_verisi.get("Karar No", ""))
-        _gecmise_kaydet(
-            "Ekleme",
-            karar_no,
-            kullanici,
-            f"Yeni kural eklendi: {satir_verisi.get('Konu', '')}",
-        )
+        _gecmise_kaydet("Ekleme", karar_no, kullanici, f"Yeni kural eklendi: {satir_verisi.get('Konu', '')}")
         gh_ok, gh_msg = _githuba_excel_gonder(f"Kural eklendi: {karar_no} ({kullanici or 'Streamlit UI'})")
         if gh_ok:
             return True, f"'{karar_no}' eklendi ve {gh_msg}"
@@ -158,7 +187,6 @@ def yeni_kural_ekle(yeni_satir: dict, kullanici: str = "") -> tuple[bool, str]:
 
 
 def kural_guncelle(karar_no: str, guncel_veriler: dict, kullanici: str = "") -> tuple[bool, str]:
-    """Mevcut bir kuralı günceller, geçmişe kaydeder ve GitHub'a senkronize eder."""
     try:
         df = pd.read_excel(EXCEL_YOLU, sheet_name="Kural_Kutuphanesi")
         eslesen_indeksler = df.index[df["Karar No"].astype(str).str.strip() == karar_no.strip()].tolist()
@@ -264,18 +292,13 @@ def filtreyle_kurallari_bul(filtre_sorgusu: str) -> list:
 
 
 def toplu_kod_kontrol(kod_listesi: list[str]) -> pd.DataFrame:
-    """Birden fazla mamul kodunu tek seferde tarayıp özet rapor DataFrame'i üretir."""
     satirlar = []
     for ham in kod_listesi:
         kod = str(ham).strip().upper()
         if not kod or kod == "NAN":
             continue
 
-        if ("%" in kod) or ("*" in kod):
-            eslesenler = filtreyle_kurallari_bul(kod)
-        else:
-            eslesenler = eslesen_kurallari_bul(kod)
-
+        eslesenler = filtreyle_kurallari_bul(kod) if ("%" in kod or "*" in kod) else eslesen_kurallari_bul(kod)
         engeller = [s["karar_no"] for s in eslesenler if "engel" in str(s["oncelik"]).lower() or "kritik" in str(s["oncelik"]).lower()]
         uyarilar = [s["karar_no"] for s in eslesenler if "uyarı" in str(s["oncelik"]).lower() or "uyari" in str(s["oncelik"]).lower()]
 
