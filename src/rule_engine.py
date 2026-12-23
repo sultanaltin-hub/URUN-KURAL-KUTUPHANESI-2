@@ -17,14 +17,14 @@ except ImportError:
 EXCEL_YOLU = Path(__file__).resolve().parent.parent / "data" / "Dikkan_Urun_Kural_Kutuphanesi_CANIAS_Sablon.xlsx"
 
 VARSAYILAN_SOZLUK = [
-    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0010", "Açıklama": "Buhar Vanası (Genel Seri)", "Not": "Ana ürün ailesini tanımlar"},
-    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0020", "Açıklama": "Küresel Vana", "Not": "Bronz / Çelik küresel seri"},
-    {"Pozisyon": "1 - 5", "Blok Adı": "Ürün Grubu", "Kod Değeri": "D0030", "Açıklama": "Sürgülü (Gate) Vana", "Not": "API 600 / EN 1171"},
-    {"Pozisyon": "6 - 8", "Blok Adı": "Tasarım / Alt Seri", "Kod Değeri": "147", "Açıklama": "Gövde / Tip Alt Kodu", "Not": "Teknik resme göre belirlenir"},
-    {"Pozisyon": "9 - 13", "Blok Adı": "Malzeme / Trim", "Kod Değeri": "XTPPP", "Açıklama": "Malzeme & Sızdırmazlık Kombinasyonu", "Not": "AISI, PTFE, Bronz vb."},
-    {"Pozisyon": "14 - 16", "Blok Adı": "Bağlantı / Basınç", "Kod Değeri": "184", "Açıklama": "Flanş / PN / Class Bilgisi", "Not": "Bağlantı standardı"},
-    {"Pozisyon": "17 - 20", "Blok Adı": "Nominal Çap (DN)", "Kod Değeri": "0100", "Açıklama": "DN 100", "Not": "4 hane olarak sıfırla doldurulur"},
-    {"Pozisyon": "21 - 25", "Blok Adı": "Özel Varyasyon", "Kod Değeri": "0000", "Açıklama": "Standart Üretim", "Not": "Aktüatör/özel talep varsa değişir"},
+    {"Pozisyon": "1", "Blok Adı": "Standart Alanı", "Kod Değeri": "D", "Açıklama": "Kullanılan standart (ANSI, DIN vb.)", "Not": "1 karakter"},
+    {"Pozisyon": "2 - 5", "Blok Adı": "Figür Kod Alanı", "Kod Değeri": "0010", "Açıklama": "Ürün tipini belirtir", "Not": "4 karakter"},
+    {"Pozisyon": "6 - 9", "Blok Adı": "Malzeme Kod Alanı", "Kod Değeri": "147X", "Açıklama": "Döküm (1) | Trim (4) | Mil (7) | Ekstra istek (X)", "Not": "4 karakter"},
+    {"Pozisyon": "10", "Blok Adı": "Vana Tipi", "Kod Değeri": "T", "Açıklama": "Ürün tipini (ST, SD vb.) belirtir", "Not": "1 karakter"},
+    {"Pozisyon": "11 - 16", "Blok Adı": "Basınç Kod Alanı", "Kod Değeri": "PPP184", "Açıklama": "Çalışma basıncı / flanş çap-kalınlık / flanş delik standardı", "Not": "6 karakter"},
+    {"Pozisyon": "17 - 20", "Blok Adı": "DN Kod Alanı", "Kod Değeri": "0100", "Açıklama": "Nominal çap", "Not": "4 karakter"},
+    {"Pozisyon": "21 - 24", "Blok Adı": "Özel Kod Alanı", "Kod Değeri": "0000", "Açıklama": "Özel tasarım istekleri için ek alan", "Not": "4 karakter"},
+    {"Pozisyon": "25", "Blok Adı": "Ek Dijit", "Kod Değeri": "-", "Açıklama": "Tedarik ürün, Yeni ürün vs. alanı", "Not": "1 karakter (opsiyonel)"},
 ]
 
 

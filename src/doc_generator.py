@@ -1,9 +1,11 @@
 import io
 from datetime import datetime
+from pathlib import Path
 import pandas as pd
 from docx import Document
-from docx.shared import Pt
 from fpdf import FPDF
+
+TALIMAT_YOLU = Path(__file__).resolve().parent.parent / "data" / "MAMUL-YEDEK PARÇA KODLAMA SİSTEMİ TALİMATI.docx"
 
 
 def _pdf_temizle(metin: str) -> str:
@@ -16,41 +18,28 @@ def _pdf_temizle(metin: str) -> str:
 
 
 def talimat_docx_olustur(sozluk_df: pd.DataFrame, kurallar_df: pd.DataFrame, rev_no: str = "Rev.01") -> bytes:
-    """Güncel Kod Sözlüğü ve Aktif Kurallar ile Word (.docx) formatında Kodlama Talimatı üretir."""
-    doc = Document()
+    """
+    data/ klasöründeki asıl 'MAMUL-YEDEK PARÇA KODLAMA SİSTEMİ TALİMATI.docx'
+    dosyasını hiç bozmadan açar; sonuna güncel Revizyon/Tarih ve Aktif Kurallar
+    (EK-2) bölümünü ekleyip döndürür.
+    """
     tarih = datetime.now().strftime("%d.%m.%Y %H:%M")
 
-    doc.add_heading("DIKKAN - ÜRÜN KODLAMA ALGORİTMASI VE KURAL TALİMATI", level=1)
-    p = doc.add_paragraph()
-    p.add_run(f"Revizyon: {rev_no}  |  Tarih: {tarih}").bold = True
-    doc.add_paragraph(
-        "Bu doküman, CANIAS ERP 24+1 haneli mamul kodlama yapısını ve aktif mühendislik/üretim "
-        "kural kütüphanesini içermekte olup Dikkan Ürün Kural Kütüphanesi arayüzü tarafından otomatik oluşturulmuştur."
-    )
-
-    # Bölüm 1: Kod Algoritması / Sözlüğü
-    doc.add_heading("1. 24+1 Karakterli Ürün Kodlama Algoritması", level=2)
-    if sozluk_df.empty:
-        doc.add_paragraph("Henüz tanımlı kod sözlüğü kaydı bulunmamaktadır.")
+    if TALIMAT_YOLU.exists():
+        doc = Document(str(TALIMAT_YOLU))
     else:
-        tablo = doc.add_table(rows=1, cols=len(sozluk_df.columns))
-        tablo.style = "Table Grid"
-        for i, col in enumerate(sozluk_df.columns):
-            cell = tablo.rows[0].cells[i]
-            cell.text = str(col)
-            for run in cell.paragraphs[0].runs:
-                run.bold = True
-                run.font.size = Pt(9)
+        doc = Document()
+        doc.add_heading("DIKKAN - ÜRÜN KODLAMA SİSTEMİ TALİMATI", level=1)
+        doc.add_paragraph(
+            f"Uyarı: Asıl talimat dosyası bulunamadı ({TALIMAT_YOLU.name}). "
+            "Lütfen dosyayı data/ klasörüne kopyalayın."
+        )
 
-        for _, row in sozluk_df.iterrows():
-            cells = tablo.add_row().cells
-            for i, col in enumerate(sozluk_df.columns):
-                cells[i].text = str(row[col])
-                for run in cells[i].paragraphs[0].runs:
-                    run.font.size = Pt(8)
+    doc.add_page_break()
+    doc.add_heading("EK-2: GÜNCEL ÜRÜN KURAL KÜTÜPHANESİ (OTOMATİK EKLENEN BÖLÜM)", level=1)
+    p = doc.add_paragraph()
+    p.add_run(f"Revizyon: {rev_no}  |  Oluşturma Tarihi: {tarih}").bold = True
 
-    # Bölüm 2: Aktif Kurallar
-    doc.add_heading("2. Aktif Ürün Kuralları ve Uyarılar", level=2)
     if kurallar_df.empty:
         doc.add_paragraph("Aktif kural bulunmamaktadır.")
     else:
@@ -70,13 +59,11 @@ def talimat_docx_olustur(sozluk_df: pd.DataFrame, kurallar_df: pd.DataFrame, rev
 
 
 def talimat_pdf_olustur(sozluk_df: pd.DataFrame, kurallar_df: pd.DataFrame, rev_no: str = "Rev.01") -> bytes:
-    """Güncel Kod Sözlüğü ve Aktif Kurallar ile PDF formatında Kodlama Talimatı üretir."""
+    """Güncel Kod Sözlüğü ve Aktif Kurallar ile PDF formatında Kodlama Talimatı özeti üretir."""
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     tarih = datetime.now().strftime("%d.%m.%Y %H:%M")
-
-    # Kullanılabilir sayfa genişliği (pdf.epw)
     genislik = pdf.epw
 
     pdf.set_font("Helvetica", "B", 14)
@@ -87,10 +74,9 @@ def talimat_pdf_olustur(sozluk_df: pd.DataFrame, kurallar_df: pd.DataFrame, rev_
     pdf.cell(genislik, 7, _pdf_temizle(f"Revizyon: {rev_no}  |  Olusturma Tarihi: {tarih}"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
 
-    # Bölüm 1: Kod Algoritması
     pdf.set_font("Helvetica", "B", 12)
     pdf.set_x(pdf.l_margin)
-    pdf.cell(genislik, 8, _pdf_temizle("1. 24+1 Karakterli Urun Kodlama Algoritmasi"), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(genislik, 8, _pdf_temizle("1. 24+1 Karakterli Urun Kodlama Algoritmasi (8 Ana Alan)"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 9)
     for _, row in sozluk_df.iterrows():
         satir_metni = f"- [{row.get('Pozisyon', '')}] {row.get('Blok Adı', '')} | Kod: {row.get('Kod Değeri', '')} -> {row.get('Açıklama', '')}"
@@ -98,10 +84,9 @@ def talimat_pdf_olustur(sozluk_df: pd.DataFrame, kurallar_df: pd.DataFrame, rev_
         pdf.multi_cell(genislik, 6, _pdf_temizle(satir_metni))
     pdf.ln(4)
 
-    # Bölüm 2: Aktif Kurallar
     pdf.set_font("Helvetica", "B", 12)
     pdf.set_x(pdf.l_margin)
-    pdf.cell(genislik, 8, _pdf_temizle("2. Aktif Urun Kurallari ve Uyarilar"), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(genislik, 8, _pdf_temizle("2. Aktif Urun Kurallari ve Uyarilar (EK-2)"), new_x="LMARGIN", new_y="NEXT")
     for _, k in kurallar_df.iterrows():
         pdf.set_font("Helvetica", "B", 9)
         pdf.set_x(pdf.l_margin)
