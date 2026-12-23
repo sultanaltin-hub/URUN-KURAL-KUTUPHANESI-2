@@ -411,3 +411,33 @@ def mail_metninden_kural_cikar(mail_metni: str) -> dict:
         "uyari": uyari[:400],
         "istisna": istisna,
     }
+
+
+def sistem_saglik_raporu() -> dict:
+    """Aktif kurallardaki eksiklikleri ve olası çakışmaları denetler."""
+    df = tum_kurallari_yukle()
+    aktif = df[df["Durum"] == "Aktif"].copy()
+
+    bos_uyari = aktif[aktif["Kısa Uyarı Mesajı (Pop-up)"].astype(str).str.strip() == ""]
+    bos_filtre = aktif[aktif["Etkilenen Kod Filtresi"].astype(str).str.strip() == ""]
+    engel_istisnasiz = aktif[
+        aktif["Öncelik / Seviye"].astype(str).str.lower().str.contains("engel|kritik")
+        & (aktif["İstisna Koşulu ve Aksiyonu"].astype(str).str.strip() == "")
+    ]
+
+    tekrar_filtreler = (
+        aktif.groupby(aktif["Etkilenen Kod Filtresi"].astype(str).str.strip().str.upper())
+        .size()
+    )
+    cakisan_filtreler = tekrar_filtreler[tekrar_filtreler > 1].reset_index()
+    cakisan_filtreler.columns = ["Filtre", "Kural Sayısı"]
+
+    return {
+        "toplam": len(df),
+        "aktif": len(aktif),
+        "pasif": len(df) - len(aktif),
+        "bos_uyari": bos_uyari,
+        "bos_filtre": bos_filtre,
+        "engel_istisnasiz": engel_istisnasiz,
+        "cakisan_filtreler": cakisan_filtreler,
+    }

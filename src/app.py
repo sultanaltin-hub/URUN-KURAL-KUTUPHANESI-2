@@ -25,6 +25,7 @@ from rule_engine import (
     kural_guncelle,
     mail_metninden_kural_cikar,
     siradaki_karar_no,
+    sistem_saglik_raporu,
     toplu_kod_kontrol,
     tum_kurallari_yukle,
     yeni_kural_ekle,
@@ -44,6 +45,18 @@ with st.sidebar:
     st.caption("Ürün Kural Kütüphanesi & CANIAS ERP Ön Kontrol Paneli")
     st.divider()
     kullanici_adi = st.text_input("İşlem Yapan (Audit Log için)", value="", placeholder="Örn: Sultan Altın")
+    st.divider()
+    st.markdown("**🔐 Yetkili Girişi (Düzenleme İçin)**")
+    admin_sifre_girisi = st.text_input("Admin Şifresi", type="password", placeholder="Düzenleme için şifre...")
+    try:
+        beklenen_sifre = st.secrets.get("ADMIN_SIFRE", "dikkan2026")
+    except Exception:
+        beklenen_sifre = "dikkan2026"
+    is_admin = (admin_sifre_girisi == beklenen_sifre)
+    if is_admin:
+        st.success("Admin modu aktif")
+    else:
+        st.caption("Görüntüleme modundasınız.")
     st.divider()
     st.markdown("**Hızlı Filtre Örnekleri:**")
     st.code("D0010147XTPPP18401000000", language=None)
@@ -94,7 +107,7 @@ def kural_karti_goster(s: dict):
         st.info(f"### {baslik}\n{icerik}")
 
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
     "🔍 Kural Sorgula",
     "🧙 Kod Oluşturucu",
     "📖 Kod Algoritması & Talimat",
@@ -103,6 +116,7 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
     "📋 Tüm Kurallar & Düzenle",
     "➕ Yeni Kural / Mailden Oku",
     "🕒 Değişiklik Geçmişi",
+    "🩺 Sistem Sağlığı",
 ])
 
 # ---------------------------------------------------------
@@ -257,32 +271,35 @@ with tab3:
     st.dataframe(sozluk_df, use_container_width=True, hide_index=True)
 
     with st.expander("➕ Kod Algoritmasına Kalıcı Yeni Blok / Değer Ekle"):
-        with st.form("sozluk_ekle_formu", clear_on_submit=True):
-            s1, s2, s3 = st.columns(3)
-            s_poz = s1.text_input("Pozisyon", placeholder="Örn: 1 - 5")
-            s_blok = s2.text_input("Blok Adı", placeholder="Örn: Figür")
-            s_kod = s3.text_input("Kod Değeri", placeholder="Örn: 0040")
-            s_aciklama = st.text_input("Türkçe Karşılığı / Açıklama", placeholder="Örn: Emme Filtresi")
-            s_not = st.text_input("Kural / Not", placeholder="Varsa dikkat edilecek not...")
-            if st.form_submit_button("💾 Excel & GitHub'a Kaydet", type="primary"):
-                if s_poz and s_blok and s_kod and s_aciklama:
-                    ok, msg = kod_sozlugu_ekle(
-                        {
-                            "Pozisyon": s_poz.strip(),
-                            "Blok Adı": s_blok.strip(),
-                            "Kod Değeri": s_kod.strip().upper(),
-                            "Açıklama": s_aciklama.strip(),
-                            "Not": s_not.strip(),
-                        },
-                        kullanici=kullanici_adi,
-                    )
-                    if ok:
-                        st.success(msg)
-                        st.rerun()
+        if not is_admin:
+            st.info("🔒 Kod sözlüğüne yeni kayıt eklemek için sol menüden Admin şifresiyle giriş yapmalısınız.")
+        else:
+            with st.form("sozluk_ekle_formu", clear_on_submit=True):
+                s1, s2, s3 = st.columns(3)
+                s_poz = s1.text_input("Pozisyon", placeholder="Örn: 1 - 5")
+                s_blok = s2.text_input("Blok Adı", placeholder="Örn: Figür")
+                s_kod = s3.text_input("Kod Değeri", placeholder="Örn: 0040")
+                s_aciklama = st.text_input("Türkçe Karşılığı / Açıklama", placeholder="Örn: Emme Filtresi")
+                s_not = st.text_input("Kural / Not", placeholder="Varsa dikkat edilecek not...")
+                if st.form_submit_button("💾 Excel & GitHub'a Kaydet", type="primary"):
+                    if s_poz and s_blok and s_kod and s_aciklama:
+                        ok, msg = kod_sozlugu_ekle(
+                            {
+                                "Pozisyon": s_poz.strip(),
+                                "Blok Adı": s_blok.strip(),
+                                "Kod Değeri": s_kod.strip().upper(),
+                                "Açıklama": s_aciklama.strip(),
+                                "Not": s_not.strip(),
+                            },
+                            kullanici=kullanici_adi,
+                        )
+                        if ok:
+                            st.success(msg)
+                            st.rerun()
+                        else:
+                            st.error(msg)
                     else:
-                        st.error(msg)
-                else:
-                    st.warning("Lütfen Pozisyon, Blok Adı, Kod Değeri ve Açıklama alanlarını doldurun.")
+                        st.warning("Lütfen Pozisyon, Blok Adı, Kod Değeri ve Açıklama alanlarını doldurun.")
 
     st.divider()
     st.subheader("📄 Otomatik Revize Kodlama Talimatı İndir")
@@ -402,91 +419,97 @@ with tab6:
                 st.info(f"**İstisna Koşulu ve Aksiyonu:**\n\n{satir['İstisna Koşulu ve Aksiyonu'] or 'Tanımlı istisna yok.'}")
 
             with det_tab3:
-                with st.form("duzenle_formu"):
-                    oncelik_ops = ["Kesin Engel", "Uyarı", "Bilgi"]
-                    durum_ops = ["Aktif", "Pasif"]
-                    d_c1, d_c2 = st.columns(2)
-                    y_oncelik = d_c1.selectbox("Öncelik / Seviye", oncelik_ops, index=oncelik_ops.index(satir["Öncelik / Seviye"]) if satir["Öncelik / Seviye"] in oncelik_ops else 1)
-                    y_durum = d_c2.selectbox("Durum", durum_ops, index=durum_ops.index(satir["Durum"]) if satir["Durum"] in durum_ops else 0)
-                    y_konu = st.text_input("Konu", value=str(satir["Konu"]))
-                    y_filtre = st.text_input("Etkilenen Kod Filtresi", value=str(satir["Etkilenen Kod Filtresi"]))
-                    dn1, dn2 = st.columns(2)
-                    y_dn_min = dn1.text_input("DN Min", value=str(satir["DN Min"]))
-                    y_dn_max = dn2.text_input("DN Max", value=str(satir["DN Max"]))
-                    y_uyari = st.text_area("Kısa Uyarı Mesajı (Pop-up)", value=str(satir["Kısa Uyarı Mesajı (Pop-up)"]))
-                    y_istisna = st.text_area("İstisna Koşulu ve Aksiyonu", value=str(satir["İstisna Koşulu ve Aksiyonu"]))
+                if not is_admin:
+                    st.info("🔒 Kural düzenlemek için sol menüden Admin şifresiyle giriş yapmalısınız.")
+                else:
+                    with st.form("duzenle_formu"):
+                        oncelik_ops = ["Kesin Engel", "Uyarı", "Bilgi"]
+                        durum_ops = ["Aktif", "Pasif"]
+                        d_c1, d_c2 = st.columns(2)
+                        y_oncelik = d_c1.selectbox("Öncelik / Seviye", oncelik_ops, index=oncelik_ops.index(satir["Öncelik / Seviye"]) if satir["Öncelik / Seviye"] in oncelik_ops else 1)
+                        y_durum = d_c2.selectbox("Durum", durum_ops, index=durum_ops.index(satir["Durum"]) if satir["Durum"] in durum_ops else 0)
+                        y_konu = st.text_input("Konu", value=str(satir["Konu"]))
+                        y_filtre = st.text_input("Etkilenen Kod Filtresi", value=str(satir["Etkilenen Kod Filtresi"]))
+                        dn1, dn2 = st.columns(2)
+                        y_dn_min = dn1.text_input("DN Min", value=str(satir["DN Min"]))
+                        y_dn_max = dn2.text_input("DN Max", value=str(satir["DN Max"]))
+                        y_uyari = st.text_area("Kısa Uyarı Mesajı (Pop-up)", value=str(satir["Kısa Uyarı Mesajı (Pop-up)"]))
+                        y_istisna = st.text_area("İstisna Koşulu ve Aksiyonu", value=str(satir["İstisna Koşulu ve Aksiyonu"]))
 
-                    if st.form_submit_button("💾 Değişiklikleri Kaydet", type="primary"):
-                        ok, msg = kural_guncelle(secilen_karar, {
-                            "Konu": y_konu.strip(),
-                            "Öncelik / Seviye": y_oncelik,
-                            "Durum": y_durum,
-                            "Etkilenen Kod Filtresi": y_filtre.strip().upper(),
-                            "DN Min": int(y_dn_min) if y_dn_min.strip().isdigit() else "",
-                            "DN Max": int(y_dn_max) if y_dn_max.strip().isdigit() else "",
-                            "Kısa Uyarı Mesajı (Pop-up)": y_uyari.strip(),
-                            "İstisna Koşulu ve Aksiyonu": y_istisna.strip(),
-                        }, kullanici=kullanici_adi)
-                        if ok:
-                            st.success(msg)
-                        else:
-                            st.error(msg)
+                        if st.form_submit_button("💾 Değişiklikleri Kaydet", type="primary"):
+                            ok, msg = kural_guncelle(secilen_karar, {
+                                "Konu": y_konu.strip(),
+                                "Öncelik / Seviye": y_oncelik,
+                                "Durum": y_durum,
+                                "Etkilenen Kod Filtresi": y_filtre.strip().upper(),
+                                "DN Min": int(y_dn_min) if y_dn_min.strip().isdigit() else "",
+                                "DN Max": int(y_dn_max) if y_dn_max.strip().isdigit() else "",
+                                "Kısa Uyarı Mesajı (Pop-up)": y_uyari.strip(),
+                                "İstisna Koşulu ve Aksiyonu": y_istisna.strip(),
+                            }, kullanici=kullanici_adi)
+                            if ok:
+                                st.success(msg)
+                            else:
+                                st.error(msg)
 
 # ---------------------------------------------------------
 # SEKME 7: MAİLDEN OTOMATİK DOLDURMA & YENİ KURAL EKLEME
 # ---------------------------------------------------------
 with tab7:
-    st.subheader("📧 Mail / Mesaj Metninden Otomatik Kural Çıkar")
-    if "mail_taslak" not in st.session_state:
-        st.session_state["mail_taslak"] = {
-            "filtre": "", "dn_min": "", "dn_max": "",
-            "oncelik": "Uyarı", "konu": "", "uyari": "", "istisna": "",
-        }
+    if not is_admin:
+        st.info("🔒 Yeni kural eklemek için sol menüden Admin şifresiyle giriş yapmalısınız.")
+    else:
+        st.subheader("📧 Mail / Mesaj Metninden Otomatik Kural Çıkar")
+        if "mail_taslak" not in st.session_state:
+            st.session_state["mail_taslak"] = {
+                "filtre": "", "dn_min": "", "dn_max": "",
+                "oncelik": "Uyarı", "konu": "", "uyari": "", "istisna": "",
+            }
 
-    mail_girdi = st.text_area("E-posta / Teams Metni", height=120, placeholder="Mail metnini buraya yapıştırın...")
-    if st.button("✨ Metni Oku ve Formu Otomatik Doldur"):
-        if mail_girdi.strip():
-            st.session_state["mail_taslak"] = mail_metninden_kural_cikar(mail_girdi)
-            st.success("Metin analiz edildi! Aşağıdaki formu kontrol edip kaydedebilirsiniz.")
+        mail_girdi = st.text_area("E-posta / Teams Metni", height=120, placeholder="Mail metnini buraya yapıştırın...")
+        if st.button("✨ Metni Oku ve Formu Otomatik Doldur"):
+            if mail_girdi.strip():
+                st.session_state["mail_taslak"] = mail_metninden_kural_cikar(mail_girdi)
+                st.success("Metin analiz edildi! Aşağıdaki formu kontrol edip kaydedebilirsiniz.")
 
-    st.divider()
-    taslak = st.session_state["mail_taslak"]
-    otomatik_no = siradaki_karar_no()
+        st.divider()
+        taslak = st.session_state["mail_taslak"]
+        otomatik_no = siradaki_karar_no()
 
-    with st.form("yeni_kural_formu"):
-        c1, c2, c3 = st.columns(3)
-        karar_no = c1.text_input("Karar No * (Otomatik Önerilen)", value=otomatik_no)
-        oncelik_list = ["Kesin Engel", "Uyarı", "Bilgi"]
-        oncelik = c2.selectbox("Öncelik / Seviye *", oncelik_list, index=oncelik_list.index(taslak["oncelik"]) if taslak["oncelik"] in oncelik_list else 1)
-        durum = c3.selectbox("Durum", ["Aktif", "Pasif"])
+        with st.form("yeni_kural_formu"):
+            c1, c2, c3 = st.columns(3)
+            karar_no = c1.text_input("Karar No * (Otomatik Önerilen)", value=otomatik_no)
+            oncelik_list = ["Kesin Engel", "Uyarı", "Bilgi"]
+            oncelik = c2.selectbox("Öncelik / Seviye *", oncelik_list, index=oncelik_list.index(taslak["oncelik"]) if taslak["oncelik"] in oncelik_list else 1)
+            durum = c3.selectbox("Durum", ["Aktif", "Pasif"])
 
-        konu = st.text_input("Konu *", value=taslak["konu"])
-        filtre = st.text_input("Etkilenen Kod Filtresi *", value=taslak["filtre"])
-        d1, d2 = st.columns(2)
-        dn_min = d1.text_input("DN Min (opsiyonel)", value=taslak["dn_min"])
-        dn_max = d2.text_input("DN Max (opsiyonel)", value=taslak["dn_max"])
-        uyari = st.text_area("Kısa Uyarı Mesajı (Pop-up) *", value=taslak["uyari"])
-        istisna = st.text_area("İstisna Koşulu ve Aksiyonu", value=taslak["istisna"])
+            konu = st.text_input("Konu *", value=taslak["konu"])
+            filtre = st.text_input("Etkilenen Kod Filtresi *", value=taslak["filtre"])
+            d1, d2 = st.columns(2)
+            dn_min = d1.text_input("DN Min (opsiyonel)", value=taslak["dn_min"])
+            dn_max = d2.text_input("DN Max (opsiyonel)", value=taslak["dn_max"])
+            uyari = st.text_area("Kısa Uyarı Mesajı (Pop-up) *", value=taslak["uyari"])
+            istisna = st.text_area("İstisna Koşulu ve Aksiyonu", value=taslak["istisna"])
 
-        if st.form_submit_button("💾 Kuralı Excel'e Kaydet", type="primary"):
-            if not (karar_no.strip() and konu.strip() and filtre.strip() and uyari.strip()):
-                st.error("Lütfen yıldızlı (*) zorunlu alanları doldurun.")
-            else:
-                basarili, mesaj = yeni_kural_ekle({
-                    "Karar No": karar_no.strip().upper(),
-                    "Konu": konu.strip(),
-                    "Öncelik / Seviye": oncelik,
-                    "Durum": durum,
-                    "Etkilenen Kod Filtresi": filtre.strip().upper(),
-                    "DN Min": int(dn_min) if dn_min.strip().isdigit() else "",
-                    "DN Max": int(dn_max) if dn_max.strip().isdigit() else "",
-                    "Kısa Uyarı Mesajı (Pop-up)": uyari.strip(),
-                    "İstisna Koşulu ve Aksiyonu": istisna.strip(),
-                }, kullanici=kullanici_adi)
-                if basarili:
-                    st.success(mesaj)
+            if st.form_submit_button("💾 Kuralı Excel'e Kaydet", type="primary"):
+                if not (karar_no.strip() and konu.strip() and filtre.strip() and uyari.strip()):
+                    st.error("Lütfen yıldızlı (*) zorunlu alanları doldurun.")
                 else:
-                    st.error(mesaj)
+                    basarili, mesaj = yeni_kural_ekle({
+                        "Karar No": karar_no.strip().upper(),
+                        "Konu": konu.strip(),
+                        "Öncelik / Seviye": oncelik,
+                        "Durum": durum,
+                        "Etkilenen Kod Filtresi": filtre.strip().upper(),
+                        "DN Min": int(dn_min) if dn_min.strip().isdigit() else "",
+                        "DN Max": int(dn_max) if dn_max.strip().isdigit() else "",
+                        "Kısa Uyarı Mesajı (Pop-up)": uyari.strip(),
+                        "İstisna Koşulu ve Aksiyonu": istisna.strip(),
+                    }, kullanici=kullanici_adi)
+                    if basarili:
+                        st.success(mesaj)
+                    else:
+                        st.error(mesaj)
 
 # ---------------------------------------------------------
 # SEKME 8: DEĞİŞİKLİK GEÇMİŞİ (AUDIT LOG)
@@ -498,3 +521,34 @@ with tab8:
         st.info("Henüz kaydedilmiş bir ekleme veya güncelleme hareketi bulunmuyor.")
     else:
         st.dataframe(df_gecmis, use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------
+# SEKME 9: SİSTEM SAĞLIĞI & ÇAKIŞMA RAPORU
+# ---------------------------------------------------------
+with tab9:
+    st.subheader("🩺 Kural Kütüphanesi Sağlık & Çakışma Raporu")
+    rapor = sistem_saglik_raporu()
+
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("Toplam Kural", rapor["toplam"])
+    s2.metric("Aktif Kural", rapor["aktif"])
+    s3.metric("Pasif Kural", rapor["pasif"])
+    s4.metric("Aynı Filtrede Çoklu Kural", len(rapor["cakisan_filtreler"]))
+
+    if not rapor["bos_uyari"].empty:
+        st.error(f"Uyarı mesajı boş bırakılmış **{len(rapor['bos_uyari'])}** aktif kural var:")
+        st.dataframe(rapor["bos_uyari"][["Karar No", "Konu", "Etkilenen Kod Filtresi"]], use_container_width=True, hide_index=True)
+
+    if not rapor["bos_filtre"].empty:
+        st.error(f"Kod filtresi boş bırakılmış **{len(rapor['bos_filtre'])}** aktif kural var:")
+        st.dataframe(rapor["bos_filtre"][["Karar No", "Konu"]], use_container_width=True, hide_index=True)
+
+    if not rapor["engel_istisnasiz"].empty:
+        st.warning(f"İstisna/aksiyon notu boş olan **{len(rapor['engel_istisnasiz'])}** Kesin Engel kuralı var:")
+        st.dataframe(rapor["engel_istisnasiz"][["Karar No", "Konu", "Etkilenen Kod Filtresi"]], use_container_width=True, hide_index=True)
+
+    if not rapor["cakisan_filtreler"].empty:
+        st.info("Aynı filtreye tanımlı birden fazla aktif kural (olası çakışma kontrolü için):")
+        st.dataframe(rapor["cakisan_filtreler"], use_container_width=True, hide_index=True)
+    else:
+        st.success("Çakışan veya tekrar eden filtre bulunmadı.")
