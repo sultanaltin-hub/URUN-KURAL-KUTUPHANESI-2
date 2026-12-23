@@ -317,3 +317,74 @@ def dogal_dil_ara(soru: str) -> list:
             str(satir["Kısa Uyarı Mesajı (Pop-up)"]),
             str(satir["İstisna Koşulu ve Aksiyonu"]),
         ]).lower()
+
+        puan = 0
+        for k in kelimeler:
+            if k in metin:
+                puan += 3 if k in str(satir["Konu"]).lower() or k in str(satir["Etkilenen Kod Filtresi"]).lower() else 1
+
+        if sorulan_dn is not None:
+            dn_min = int(satir["DN Min"]) if str(satir["DN Min"]).strip().isdigit() else None
+            dn_max = int(satir["DN Max"]) if str(satir["DN Max"]).strip().isdigit() else None
+            dn_uygun = True
+            if dn_min is not None and sorulan_dn < dn_min:
+                dn_uygun = False
+            if dn_max is not None and sorulan_dn > dn_max:
+                dn_uygun = False
+            puan += 2 if dn_uygun else -3
+
+        if puan > 0:
+            sonuc = _satirdan_sozluk(satir)
+            sonuc["puan"] = puan
+            sonuclar.append(sonuc)
+
+    sonuclar.sort(key=lambda x: x["puan"], reverse=True)
+    return sonuclar
+
+
+def mail_metninden_kural_cikar(mail_metni: str) -> dict:
+    metin = mail_metni.strip()
+    alt = metin.lower()
+
+    kodlar = re.findall(r"\bD[0-9A-Z%*]{4,25}\b", metin.upper())
+    filtre = ", ".join(dict.fromkeys(kodlar)) if kodlar else "D%"
+
+    dn_min, dn_max = "", ""
+    aralik = re.search(r"dn\s*(\d{2,4})\s*[-–]\s*(\d{2,4})", alt)
+    uzeri = re.search(r"dn\s*(\d{2,4})\s*(?:ve\s*)?(?:üzeri|ustu|üstü|\+)", alt)
+    tek = re.search(r"dn\s*(\d{2,4})", alt)
+    if aralik:
+        dn_min, dn_max = aralik.group(1), aralik.group(2)
+    elif uzeri:
+        dn_min = uzeri.group(1)
+    elif tek:
+        dn_min, dn_max = tek.group(1), tek.group(1)
+
+    if any(k in alt for k in ["kesinlikle", "yasak", "engel", "açılmayacak", "üretilmeyecek", "durdur"]):
+        oncelik = "Kesin Engel"
+    elif any(k in alt for k in ["bilgi", "not:", "hatırlatma", "bilginize"]):
+        oncelik = "Bilgi"
+    else:
+        oncelik = "Uyarı"
+
+    satirlar = [s.strip() for s in metin.splitlines() if s.strip()]
+    konu = satirlar[0][:100] if satirlar else "E-postadan aktarılan kural"
+    konu = re.sub(r"^(konu|subject)\s*:\s*", "", konu, flags=re.IGNORECASE)
+
+    istisna = ""
+    for s in satirlar:
+        if any(k in s.lower() for k in ["istisna", "hariç", "ancak", "sadece", "eğer"]):
+            istisna = s
+            break
+
+    uyari = " ".join(satirlar[1:]) if len(satirlar) > 1 else metin
+
+    return {
+        "filtre": filtre,
+        "dn_min": dn_min,
+        "dn_max": dn_max,
+        "oncelik": oncelik,
+        "konu": konu,
+        "uyari": uyari[:400],
+        "istisna": istisna,
+    }
