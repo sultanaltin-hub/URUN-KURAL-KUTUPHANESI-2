@@ -1,12 +1,27 @@
 import io
 import pandas as pd
 import streamlit as st
-from code_parser import parse_dikkan_code
+from code_parser import (
+    API_MONOGRAM_SOZLUGU,
+    API_TRIM_SOZLUGU,
+    BASINC_KOMB_SOZLUGU,
+    DOKUM_SOZLUGU,
+    EK_DIJIT_SOZLUGU,
+    FIGUR_SOZLUGU,
+    MIL_SOZLUGU,
+    STANDART_SOZLUGU,
+    TRIM_SOZLUGU,
+    VANA_TIPI_SOZLUGU,
+    parse_dikkan_code,
+)
+from doc_generator import talimat_docx_olustur, talimat_pdf_olustur
 from rule_engine import (
     dogal_dil_ara,
     eslesen_kurallari_bul,
     filtreyle_kurallari_bul,
     gecmisi_yukle,
+    kod_sozlugu_ekle,
+    kod_sozlugu_yukle,
     kural_guncelle,
     mail_metninden_kural_cikar,
     siradaki_karar_no,
@@ -40,22 +55,20 @@ with st.sidebar:
 # ---------------------------------------------------------
 df_ozet = tum_kurallari_yukle()
 aktif_df = df_ozet[df_ozet["Durum"] == "Aktif"]
+sozluk_df = kod_sozlugu_yukle()
+
 engel_sayisi = aktif_df["Öncelik / Seviye"].astype(str).str.lower().str.contains("engel|kritik").sum()
 uyari_sayisi = aktif_df["Öncelik / Seviye"].astype(str).str.lower().str.contains("uyarı|uyari").sum()
 bilgi_sayisi = len(aktif_df) - engel_sayisi - uyari_sayisi
 
 st.title("⚙️ Dikkan Ürün Kural Kütüphanesi")
-st.caption("CANIAS ERP 24+1 kod kontrolü, toplu Excel tarama, akıllı asistan ve revizyon takip merkezi")
+st.caption("CANIAS ERP 24+1 kod oluşturma, çözümleme, toplu kontrol ve canlı dokümantasyon merkezi")
 
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Toplam Aktif Kural", len(aktif_df))
 k2.metric("⛔ Kesin Engel", int(engel_sayisi))
 k3.metric("⚠️ Uyarı", int(uyari_sayisi))
 k4.metric("ℹ️ Bilgi Notu", int(bilgi_sayisi))
-
-with st.expander("📊 Kural Dağılım Grafiği (Özet)", expanded=False):
-    oncelik_dagilim = aktif_df["Öncelik / Seviye"].value_counts()
-    st.bar_chart(oncelik_dagilim)
 
 
 def excel_bytes(df: pd.DataFrame) -> bytes:
@@ -81,8 +94,10 @@ def kural_karti_goster(s: dict):
         st.info(f"### {baslik}\n{icerik}")
 
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
     "🔍 Kural Sorgula",
+    "🧙 Kod Oluşturucu",
+    "📖 Kod Algoritması & Talimat",
     "📦 Toplu Excel Kontrolü",
     "💬 Akıllı Asistan",
     "📋 Tüm Kurallar & Düzenle",
@@ -145,25 +160,167 @@ with tab1:
                 st.success("Bu sorgu için tanımlı aktif bir engel veya uyarı kuralı bulunamadı.")
 
 # ---------------------------------------------------------
-# SEKME 2: TOPLU EXCEL KONTROLÜ
+# SEKME 2: KOD OLUŞTURMA SİHİRBAZI (24+1 GERÇEK ALGORİTMA)
 # ---------------------------------------------------------
 with tab2:
-    st.subheader("📦 Toplu Mamul Kodu Kontrolü")
-    st.caption("İçinde mamul kodları veya % filtreleri olan bir Excel yükleyin ya da kodları satır satır yapıştırın.")
+    st.subheader("🧙 24+1 CANIAS Mamul Kodu Oluşturma Sihirbazı")
+    st.caption("Seçimlerinizi yaptığınızda kod otomatik oluşturulur ve arka planda anlık kural kontrolü çalışır.")
 
-    yuklenen = st.file_uploader("Excel dosyası yükle (.xlsx)", type=["xlsx"])
-    manuel_liste = st.text_area(
-        "veya kodları alt alta yapıştırın:",
-        placeholder="D0010147XTPPP18401000000\nD0010%0100%",
-        height=110,
+    w1, w2, w3 = st.columns(3)
+    sel_std = w1.selectbox(
+        "1. Standart (1. Hane)",
+        options=list(STANDART_SOZLUGU.keys()),
+        format_func=lambda x: f"{x} - {STANDART_SOZLUGU[x]}",
     )
+    sel_fig = w2.selectbox(
+        "2. Figür (2-5. Hane)",
+        options=list(FIGUR_SOZLUGU.keys()),
+        format_func=lambda x: f"{x} - {FIGUR_SOZLUGU[x]}",
+    )
+    sel_tip = w3.selectbox(
+        "4. Vana Tipi (10. Hane)",
+        options=list(VANA_TIPI_SOZLUGU.keys()),
+        format_func=lambda x: f"{x} - {VANA_TIPI_SOZLUGU[x]}",
+        index=list(VANA_TIPI_SOZLUGU.keys()).index("T"),
+    )
+
+    if sel_std == "P":
+        st.info("ℹ️ **API Standardı (`P`) seçildi:** Malzeme alanı 3 haneli **API Trim No** + 1 haneli **Monogram (`R/P/M`)** olarak oluşturulur.")
+        a1, a2 = st.columns(2)
+        sel_trim_api = a1.selectbox(
+            "3a. API Trim Konfigürasyonu (6-8. Hane)",
+            options=list(API_TRIM_SOZLUGU.keys()),
+            format_func=lambda x: f"{x} - {API_TRIM_SOZLUGU[x][:55]}...",
+        )
+        sel_mono = a2.selectbox(
+            "3b. Monogram / Burç Tipi (9. Hane)",
+            options=list(API_MONOGRAM_SOZLUGU.keys()),
+            format_func=lambda x: f"{x} - {API_MONOGRAM_SOZLUGU[x]}",
+        )
+        malzeme_kodu = f"{sel_trim_api}{sel_mono}"
+    else:
+        m1, m2, m3, m4 = st.columns(4)
+        sel_dokum = m1.selectbox(
+            "3a. Gövde / Kapak (6. Hane)",
+            options=list(DOKUM_SOZLUGU.keys()),
+            format_func=lambda x: f"{x} - {DOKUM_SOZLUGU[x]}",
+        )
+        sel_trim = m2.selectbox(
+            "3b. Trim Malzemesi (7. Hane)",
+            options=list(TRIM_SOZLUGU.keys()),
+            format_func=lambda x: f"{x} - {TRIM_SOZLUGU[x]}",
+        )
+        sel_mil = m3.selectbox(
+            "3c. Mil Malzemesi (8. Hane)",
+            options=list(MIL_SOZLUGU.keys()),
+            format_func=lambda x: f"{x} - {MIL_SOZLUGU[x]}",
+        )
+        sel_ozel_uyg = m4.text_input("3d. Özel Uygulama (9. Hane)", value="X", max_chars=1).strip().upper() or "X"
+        malzeme_kodu = f"{sel_dokum}{sel_trim}{sel_mil}{sel_ozel_uyg}"
+
+    b1, b2, b3, b4 = st.columns(4)
+    sel_basinc = b1.selectbox(
+        "5. Basınç / Flanş (11-16. Hane)",
+        options=list(BASINC_KOMB_SOZLUGU.keys()),
+        format_func=lambda x: f"{x} ({BASINC_KOMB_SOZLUGU[x]})",
+        index=list(BASINC_KOMB_SOZLUGU.keys()).index("PPP184"),
+    )
+    dn_secenekler = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000]
+    sel_dn = b2.selectbox("6. Nominal Çap DN (17-20. Hane)", options=dn_secenekler, index=dn_secenekler.index(100))
+    sel_ozel = b3.text_input("7. Özel Kod (21-24. Hane)", value="0000", max_chars=4).strip().upper().zfill(4)
+    ek_ops = {"Yok (24 Hane)": "", **{f"{k} - {v}": k for k, v in EK_DIJIT_SOZLUGU.items()}}
+    sel_ek_label = b4.selectbox("8. Ek Dijit (Ops. 25. Hane)", options=list(ek_ops.keys()))
+    sel_ek = ek_ops[sel_ek_label]
+
+    uretilen_kod = f"{sel_std}{sel_fig}{malzeme_kodu}{sel_tip}{sel_basinc}{sel_dn:04d}{sel_ozel}{sel_ek}"
+
+    st.divider()
+    st.markdown("### ✅ Oluşturulan CANIAS Mamul Kodu")
+    st.code(uretilen_kod, language=None)
+    st.caption(f"Uzunluk: **{len(uretilen_kod)} karakter** (`{sel_std} | {sel_fig} | {malzeme_kodu} | {sel_tip} | {sel_basinc} | {sel_dn:04d} | {sel_ozel}`{f' | {sel_ek}' if sel_ek else ''})")
+
+    wiz_kurallar = eslesen_kurallari_bul(uretilen_kod)
+    if wiz_kurallar:
+        st.warning(f"Bu kombinasyon için **{len(wiz_kurallar)}** aktif kural / uyarı tespit edildi:")
+        for s in wiz_kurallar:
+            kural_karti_goster(s)
+    else:
+        st.success("🎉 Bu kod kombinasyonu için tanımlı aktif bir engel veya uyarı kuralı bulunamadı. Güvenle açılabilir.")
+
+# ---------------------------------------------------------
+# SEKME 3: KOD ALGORİTMASI (EXCEL KALICI) & TALİMAT (WORD + PDF)
+# ---------------------------------------------------------
+with tab3:
+    st.subheader("📖 24+1 Ürün Kodlama Algoritması Rehberi")
+    st.caption("Yeni başlayan ekip arkadaşları için kalıcı kod sözlüğü (Excel 'Kod_Sozlugu' sayfası) ve otomatik revize edilen doküman.")
+
+    st.dataframe(sozluk_df, use_container_width=True, hide_index=True)
+
+    with st.expander("➕ Kod Algoritmasına Kalıcı Yeni Blok / Değer Ekle"):
+        with st.form("sozluk_ekle_formu", clear_on_submit=True):
+            s1, s2, s3 = st.columns(3)
+            s_poz = s1.text_input("Pozisyon", placeholder="Örn: 1 - 5")
+            s_blok = s2.text_input("Blok Adı", placeholder="Örn: Figür")
+            s_kod = s3.text_input("Kod Değeri", placeholder="Örn: 0040")
+            s_aciklama = st.text_input("Türkçe Karşılığı / Açıklama", placeholder="Örn: Emme Filtresi")
+            s_not = st.text_input("Kural / Not", placeholder="Varsa dikkat edilecek not...")
+            if st.form_submit_button("💾 Excel & GitHub'a Kaydet", type="primary"):
+                if s_poz and s_blok and s_kod and s_aciklama:
+                    ok, msg = kod_sozlugu_ekle(
+                        {
+                            "Pozisyon": s_poz.strip(),
+                            "Blok Adı": s_blok.strip(),
+                            "Kod Değeri": s_kod.strip().upper(),
+                            "Açıklama": s_aciklama.strip(),
+                            "Not": s_not.strip(),
+                        },
+                        kullanici=kullanici_adi,
+                    )
+                    if ok:
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+                else:
+                    st.warning("Lütfen Pozisyon, Blok Adı, Kod Değeri ve Açıklama alanlarını doldurun.")
+
+    st.divider()
+    st.subheader("📄 Otomatik Revize Kodlama Talimatı İndir")
+    rev_no = st.text_input("Doküman Revizyon No", value="Rev.01")
+    d1, d2 = st.columns(2)
+    with d1:
+        docx_data = talimat_docx_olustur(sozluk_df, aktif_df, rev_no=rev_no)
+        st.download_button(
+            label="📝 Word (.docx) Talimatı İndir",
+            data=docx_data,
+            file_name=f"Dikkan_Kodlama_Talimati_{rev_no}.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            type="primary",
+            use_container_width=True,
+        )
+    with d2:
+        pdf_data = talimat_pdf_olustur(sozluk_df, aktif_df, rev_no=rev_no)
+        st.download_button(
+            label="📕 PDF Talimatı İndir",
+            data=pdf_data,
+            file_name=f"Dikkan_Kodlama_Talimati_{rev_no}.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
+
+# ---------------------------------------------------------
+# SEKME 4: TOPLU EXCEL KONTROLÜ
+# ---------------------------------------------------------
+with tab4:
+    st.subheader("📦 Toplu Mamul Kodu Kontrolü")
+    yuklenen = st.file_uploader("Excel dosyası yükle (.xlsx)", type=["xlsx"])
+    manuel_liste = st.text_area("veya kodları alt alta yapıştırın:", placeholder="D0010147XTPPP18401000000\nD0010%0100%", height=110)
 
     if st.button("🚀 Toplu Kontrolü Başlat", type="primary"):
         kodlar = []
         if yuklenen is not None:
             df_in = pd.read_excel(yuklenen)
-            ilk_sutun = df_in.columns[0]
-            kodlar.extend(df_in[ilk_sutun].dropna().astype(str).tolist())
+            kodlar.extend(df_in[df_in.columns[0]].dropna().astype(str).tolist())
         if manuel_liste.strip():
             kodlar.extend([s.strip() for s in manuel_liste.splitlines() if s.strip()])
 
@@ -181,11 +338,10 @@ with tab2:
             )
 
 # ---------------------------------------------------------
-# SEKME 3: AKILLI ASİSTAN
+# SEKME 5: AKILLI ASİSTAN
 # ---------------------------------------------------------
-with tab3:
+with tab5:
     st.subheader("💬 Akıllı Kural Asistanı")
-    st.caption("Mamul kodunu bilmeden doğal dille soru sorabilirsiniz. Örn: *'DN100 buhar vanada dikkat edilecek bir şey var mı?'*")
     soru = st.text_input("Sorunuzu yazın:", placeholder="Örn: pik buhar vana yay montajı veya DN80 klape")
     if soru:
         bulunanlar = dogal_dil_ara(soru)
@@ -197,9 +353,9 @@ with tab3:
                 kural_karti_goster(s)
 
 # ---------------------------------------------------------
-# SEKME 4: TÜM KURALLAR & DÜZENLE
+# SEKME 6: TÜM KURALLAR & DÜZENLE
 # ---------------------------------------------------------
-with tab4:
+with tab6:
     df_tum = tum_kurallari_yukle()
     gorunum = st.radio("Görünüm Modu:", ["📊 Tablo Görünümü", "🗂️ Kural Detay & Düzenleme Modu"], horizontal=True)
 
@@ -272,14 +428,14 @@ with tab4:
                             "İstisna Koşulu ve Aksiyonu": y_istisna.strip(),
                         }, kullanici=kullanici_adi)
                         if ok:
-                            st.success(msg + " Sayfayı yenilediğinizde güncel halini görürsünüz.")
+                            st.success(msg)
                         else:
                             st.error(msg)
 
 # ---------------------------------------------------------
-# SEKME 5: MAİLDEN OTOMATİK DOLDURMA & YENİ KURAL EKLEME
+# SEKME 7: MAİLDEN OTOMATİK DOLDURMA & YENİ KURAL EKLEME
 # ---------------------------------------------------------
-with tab5:
+with tab7:
     st.subheader("📧 Mail / Mesaj Metninden Otomatik Kural Çıkar")
     if "mail_taslak" not in st.session_state:
         st.session_state["mail_taslak"] = {
@@ -333,9 +489,9 @@ with tab5:
                     st.error(mesaj)
 
 # ---------------------------------------------------------
-# SEKME 6: DEĞİŞİKLİK GEÇMİŞİ (AUDIT LOG)
+# SEKME 8: DEĞİŞİKLİK GEÇMİŞİ (AUDIT LOG)
 # ---------------------------------------------------------
-with tab6:
+with tab8:
     st.subheader("🕒 Değişiklik Geçmişi (Audit Log)")
     df_gecmis = gecmisi_yukle()
     if df_gecmis.empty:
